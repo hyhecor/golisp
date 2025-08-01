@@ -70,4 +70,5 @@ func init() {
 	}
 	timeGo18()
 	timeGo110()
+	timeFormat()
 }

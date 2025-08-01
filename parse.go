@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -43,6 +44,8 @@ type Node struct {
 	e   *Env
 	car *Node
 	cdr *Node
+	sc  int // stack_count
+	seq int // seq
 }
 
 func NewParser(r io.Reader) *Parser {
@@ -143,7 +146,37 @@ func (p *Parser) ParseParen(bq bool) (*Node, error) {
 		head.t = NodeNil
 	}
 
+	parseStackCount(head)
+	parseNodeSeq(head, func() func() int {
+		var cnt atomic.Int32
+		return func() int {
+			return int(cnt.Add(1))
+		}
+	}())
+
 	return head, nil
+}
+
+func parseStackCount(node *Node) {
+	if node.car != nil {
+		node.car.sc = node.sc + 1
+		parseStackCount(node.car)
+	}
+	if node.cdr != nil {
+		node.cdr.sc = node.sc + 1
+		parseStackCount(node.cdr)
+	}
+}
+
+func parseNodeSeq(node *Node, count func() int) {
+	if node.car != nil {
+		node.car.seq = count()
+		parseNodeSeq(node.car, count)
+	}
+	if node.cdr != nil {
+		node.cdr.seq = count()
+		parseNodeSeq(node.cdr, count)
+	}
 }
 
 func (p *Parser) ParseString() (*Node, error) {

@@ -69,4 +69,6 @@ func init() {
 		"Y1":              reflect.ValueOf(math.Y1),
 		"Yn":              reflect.ValueOf(math.Yn),
 	}
+
+	mathConst()
 }

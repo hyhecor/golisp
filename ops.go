@@ -11,8 +11,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/mattn/golisp/gopkg"
-	_ "github.com/mattn/golisp/statik"
+	"github.com/mattn/golisp/extended"
 )
 
 type Ft int
@@ -98,6 +97,8 @@ func init() {
 	ops["go:chan-recv"] = makeFn(FtBuiltin, doGoChanRecv)
 	ops["go:chan-send"] = makeFn(FtBuiltin, doGoChanSend)
 	ops["go"] = makeFn(FtSpecial, doGo)
+
+	LoadGoBuiltin(ops)
 }
 
 type Env struct {
@@ -1709,7 +1710,20 @@ func doTypeOf(env *Env, node *Node) (*Node, error) {
 	case NodeEnv:
 		t = "environment"
 	case NodeGoValue:
-		t = "go:" + reflect.TypeOf(curr.v).String()
+		// t = "go:" + reflect.TypeOf(curr.v).String()
+
+		var rt reflect.Type
+
+		switch v := curr.v.(type) {
+		case reflect.Value:
+			rt = v.Type()
+
+		default:
+			rt = reflect.TypeOf(v)
+		}
+
+		t = "go:" + rt.String()
+
 	case NodeError:
 		t = "error"
 	}
@@ -1966,6 +1980,9 @@ func doGoMethodCall(env *Env, node *Node) (rret *Node, rerr error) {
 			if err != nil {
 				return nil, err
 			}
+
+			curr = curr.cdr
+
 			if arg.t == NodeCell && arg.car != nil && arg.car.t == NodeGoValue {
 				arg = arg.car
 			}
@@ -1980,14 +1997,19 @@ func doGoMethodCall(env *Env, node *Node) (rret *Node, rerr error) {
 				rav = reflect.ValueOf(arg.v)
 				args = append(args, rav.Convert(at))
 			}
-			curr = curr.cdr
 
 			in++
 			if in == numIn {
 				break
 			}
 		}
-		rrv = rv.Call(args)
+
+		call := rv.Call
+		if rv.Type().IsVariadic() {
+			call = rv.CallSlice
+		}
+
+		rrv = call(args)
 	} else {
 		rv, ok = obj.v.(reflect.Value)
 		if !ok {
@@ -1996,11 +2018,29 @@ func doGoMethodCall(env *Env, node *Node) (rret *Node, rerr error) {
 		method := rv.MethodByName(name)
 		curr := node.cdr.cdr
 		args := []reflect.Value{}
-		for curr != nil {
-			args = append(args, reflect.ValueOf(curr.car))
+
+		for curr != nil && curr.car != nil {
+			arg, err := eval(env, curr.car)
+			if err != nil {
+				return nil, err
+			}
+
 			curr = curr.cdr
+
+			if arg.v != nil {
+				args = append(args, reflect.ValueOf(arg.v))
+			} else if v, ok := arg.car.v.(reflect.Value); ok {
+				args = append(args, v)
+			}
+
 		}
-		rrv = method.Call(args)
+
+		call := method.Call
+		if method.Type().IsVariadic() {
+			call = method.CallSlice
+		}
+
+		rrv = call(args)
 	}
 
 	rets := &Node{
@@ -2074,7 +2114,7 @@ func doGoImport(env *Env, node *Node) (*Node, error) {
 	} else {
 		name = fmt.Sprint(node.car.v)
 	}
-	pkg, ok := gopkg.Packages[name]
+	pkg, ok := extended.Packages()[name]
 	if !ok {
 		return nil, fmt.Errorf("invalid package name: %v", name)
 	}
@@ -2086,7 +2126,7 @@ func doGoImport(env *Env, node *Node) (*Node, error) {
 
 func doGoMakeChan(env *Env, node *Node) (*Node, error) {
 	name := fmt.Sprint(node.car.v)
-	typ, ok := gopkg.BasicTypes[name]
+	typ, ok := extended.BasicTypes()[name]
 	if !ok {
 		return nil, fmt.Errorf("invalid type name: %v", name)
 	}
